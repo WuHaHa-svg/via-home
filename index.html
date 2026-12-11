@@ -3,6 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 声明由页面自主控制颜色方案，阻止浏览器/系统的强制深色改写页面样式。
+     prefers-color-scheme 媒体查询不受此声明影响，仍可读取系统深浅色。 -->
+<meta name="color-scheme" content="light">
+<!-- 中文等宽字体（Sarasa Mono SC），走国内 CDN 按需加载；加载失败时 font-family 会回退到系统默认字体 -->
+<link rel="stylesheet" href="https://fontsapi.zeoseven.com/159/main/result.css">
 <title>首页</title>
 </head>
 <body>

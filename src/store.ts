@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
-import { DEFAULT_LINKS, KEYS } from './config'
-import type { Link } from './config'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { DEFAULT_CATEGORIES, KEYS } from './config'
+import type { Category, Link } from './config'
 
 export interface HomeState {
   theme: string
@@ -11,7 +11,8 @@ export interface HomeState {
   engine: string
   nolabel: boolean
   compact: boolean
-  links: Link[]
+  cols: number
+  categories: Category[]
 }
 
 function read(key: string, fallback: string): string {
@@ -36,16 +37,34 @@ function readInt(key: string, fallback: number): number {
   return Number.isNaN(n) ? fallback : n
 }
 
-function loadLinks(): Link[] {
-  const raw = read(KEYS.links, '')
+function isLink(value: unknown): value is Link {
+  if (!value || typeof value !== 'object') return false
+  const link = value as Partial<Link>
+  return typeof link.name === 'string' && typeof link.url === 'string'
+}
+
+function isCategory(value: unknown): value is Category {
+  if (!value || typeof value !== 'object') return false
+  const category = value as Partial<Category>
+  return (
+    typeof category.name === 'string' &&
+    Array.isArray(category.links) &&
+    category.links.every(isLink)
+  )
+}
+
+function loadCategories(): Category[] {
+  const raw = read(KEYS.categories, '')
   if (raw) {
     try {
-      return JSON.parse(raw) as Link[]
+      const parsed: unknown = JSON.parse(raw)
+      /* 整份校验：不合法就直接回默认，不做逐字段兼容 */
+      if (Array.isArray(parsed) && parsed.every(isCategory)) return parsed as Category[]
     } catch {
-      /* 落到默认列表 */
+      /* 落到默认分类 */
     }
   }
-  return DEFAULT_LINKS.slice()
+  return DEFAULT_CATEGORIES.slice()
 }
 
 function loadState(): HomeState {
@@ -58,7 +77,8 @@ function loadState(): HomeState {
     engine: read(KEYS.engine, ''),
     nolabel: read(KEYS.nolabel, '0') === '1',
     compact: read(KEYS.compact, '0') === '1',
-    links: loadLinks()
+    cols: readInt(KEYS.cols, 4),
+    categories: loadCategories()
   }
 }
 
@@ -69,11 +89,12 @@ function persistKey(key: keyof HomeState, value: HomeState[keyof HomeState]): vo
     case 'compact':
       write(KEYS[key], value ? '1' : '0')
       break
-    case 'links':
+    case 'categories':
       write(KEYS[key], JSON.stringify(value))
       break
     case 'radius':
     case 'gap':
+    case 'cols':
       write(KEYS[key], String(value))
       break
     default:
@@ -81,13 +102,23 @@ function persistKey(key: keyof HomeState, value: HomeState[keyof HomeState]): vo
   }
 }
 
+export type StatePatch = Partial<HomeState> | ((prev: HomeState) => Partial<HomeState>)
+
 /* 首页状态：响应式 + 自动持久化 + 副作用（主题 / 样式 / 背景） */
 export function useHomeStore() {
   const [state, setState] = useState<HomeState>(loadState)
+  const stateRef = useRef(state)
+  stateRef.current = state
 
-  const patch = useCallback((partial: Partial<HomeState>) => {
-    setState((prev) => ({ ...prev, ...partial }))
-    ;(Object.keys(partial) as Array<keyof HomeState>).forEach((k) => {
+  /* 支持函数式更新，拖拽过程中连续改分类不会拿到过期 state */
+  const patch = useCallback((value: StatePatch) => {
+    const partial = typeof value === 'function' ? value(stateRef.current) : value
+    const keys = Object.keys(partial) as Array<keyof HomeState>
+    if (!keys.length) return
+    const next = { ...stateRef.current, ...partial }
+    stateRef.current = next
+    setState(next)
+    keys.forEach((k) => {
       persistKey(k, partial[k] as HomeState[typeof k])
     })
   }, [])
@@ -121,10 +152,18 @@ export function useHomeStore() {
     root.setProperty('--gap', state.gap + 'px')
   }, [state.radius, state.gap])
 
-  /* 自定义背景图时隐藏光斑 */
+  /* 图标列数与主容器宽度：每列按 120px 计算，4/5/6 列 → 480/600/720px */
   useEffect(() => {
-    document.body.classList.toggle('has-bg', !!state.bg)
-  }, [state.bg])
+    const root = document.documentElement.style
+    root.setProperty('--cols', String(state.cols))
+    root.setProperty('--main-width', (state.cols * 120) + 'px')
+  }, [state.cols])
+
+  /* 背景高度在加载时锁定为初始视口高度：键盘弹出时可视视口收缩，
+     但背景不跟随缩放，只被裁切底部。只在挂载时执行一次。 */
+  useEffect(() => {
+    document.documentElement.style.setProperty('--bg-h', window.innerHeight + 'px')
+  }, [])
 
   /* 无字模式 / 简洁模式：由 body class 驱动样式与过场动画 */
   useEffect(() => {

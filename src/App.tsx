@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent, SyntheticEvent } from 'react'
-import SiteTile from './components/SiteTile'
-import { useGridSortable } from './hooks/useGridSortable'
+import type { ChangeEvent, FormEvent, SyntheticEvent } from 'react'
+import IconBoard from './components/IconBoard'
 import { ENGINES } from './config'
-import type { Link } from './config'
+import type { Category } from './config'
 import { useHomeStore } from './store'
 
 const themeOptions = [
@@ -15,6 +14,7 @@ const modeOptions = [
   { v: 'icon', name: '图标' },
   { v: 'text', name: '文字' }
 ]
+const colOptions = [4, 5, 6]
 const weeks = ['日', '一', '二', '三', '四', '五', '六']
 const pad = (n: number) => (n < 10 ? '0' + n : '' + n)
 
@@ -64,6 +64,40 @@ export default function App() {
     setBgDraft(v)
     patch({ bg: v.trim() })
   }
+  /* 选择本地图片：压缩后转 data URL 存入 bg（localStorage），
+     避免大图直接转 base64 撑爆存储，并让 file:// 下也能显示 */
+  const bgFileRef = useRef<HTMLInputElement>(null)
+  function onBgFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.currentTarget.files && e.currentTarget.files[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      const img = new Image()
+      img.onload = () => {
+        const max = 1280
+        const scale = Math.min(1, max / Math.max(img.width, img.height))
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.round(img.width * scale)
+        canvas.height = Math.round(img.height * scale)
+        const ctx = canvas.getContext('2d')
+        if (!ctx) { toast('图片处理失败'); return }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82)
+        setBgDraft(dataUrl)
+        patch({ bg: dataUrl })
+        toast('背景已更新')
+      }
+      img.onerror = () => toast('图片读取失败')
+      img.src = String(reader.result)
+    }
+    reader.onerror = () => toast('图片读取失败')
+    reader.readAsDataURL(file)
+    e.currentTarget.value = ''   /* 允许重复选同一张图 */
+  }
+  function clearBg() {
+    setBgDraft('')
+    patch({ bg: '' })
+  }
   /* 滑块：拖动中只更新数字，手指离开（原生 change）才应用。
      React 的 onChange 在 range 上对应 input 事件，原生 change 需直接监听。 */
   const radiusRef = useRef<HTMLInputElement>(null)
@@ -85,9 +119,13 @@ export default function App() {
   const [addOpen, setAddOpen] = useState(false)
   const [addUrl, setAddUrl] = useState('')
   const [addName, setAddName] = useState('')
+  const [addCatName, setAddCatName] = useState('')   /* 选中的分类名；'__new__' 表示新建 */
+  const [newCatName, setNewCatName] = useState('')
   function openAdd() {
     setAddUrl('')
     setAddName('')
+    setAddCatName(state.categories.length ? state.categories[state.categories.length - 1].name : '__new__')
+    setNewCatName('')
     setAddOpen(true)
   }
   function saveAdd() {
@@ -95,8 +133,25 @@ export default function App() {
     const name = addName.trim()
     if (!url) { toast('请填写网址'); return }
     if (!name) { toast('请填写名字'); return }
+    if (!addCatName) { toast('请选择分类'); return }
+    let targetName = addCatName
+    let cats = state.categories.slice()
+    if (addCatName === '__new__') {
+      const newName = newCatName.trim()
+      if (!newName) { toast('请填写分类名称'); return }
+      targetName = newName
+      /* 按名字查重：命中已有分类则复用，避免创建同名分类 */
+      if (!cats.some((c) => c.name === newName)) {
+        cats = cats.concat([{ name: newName, links: [] }])
+      }
+    }
     const finalUrl = /^https?:\/\//i.test(url) ? url : 'https://' + url
-    patch({ links: [...state.links, { name, url: finalUrl }] })
+    /* 追加到目标分类末尾 */
+    patch({
+      categories: cats.map((c) =>
+        c.name === targetName ? { ...c, links: [...c.links, { name, url: finalUrl }] } : c
+      )
+    })
     setAddOpen(false)
   }
 
@@ -114,23 +169,31 @@ export default function App() {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
   }, [])
 
-  /* ---------- 图标拖拽排序 ---------- */
-  const gridRef = useRef<HTMLElement>(null)
+  /* ---------- 图标拖拽排序（分类内 + 跨分类） ---------- */
   const suppressClick = useRef(false)
-  useGridSortable(gridRef, {
-    onReorder: (links: Link[]) => patch({ links }),
-    onStart: () => { suppressClick.current = true },
-    onEnd: () => {
-      window.setTimeout(() => { suppressClick.current = false }, 300)
-    }
-  })
+  function updateCategories(updater: (prev: Category[]) => Category[]) {
+    patch((prev) => {
+      const categories = updater(prev.categories)
+      return categories === prev.categories ? {} : { categories }
+    })
+  }
+  function onDragStart() { suppressClick.current = true }
+  function onDragEnd() {
+    window.setTimeout(() => { suppressClick.current = false }, 300)
+  }
   /* 拖拽结束后屏蔽紧随其后的 click，避免误触打开网站 */
   useEffect(() => {
     const handler = (ev: MouseEvent) => {
       if (suppressClick.current) { ev.stopPropagation(); ev.preventDefault() }
     }
+    const noMenu = (ev: Event) => ev.preventDefault()
     document.addEventListener('click', handler, true)
-    return () => document.removeEventListener('click', handler, true)
+    /* 全局屏蔽右键菜单 */
+    document.addEventListener('contextmenu', noMenu)
+    return () => {
+      document.removeEventListener('click', handler, true)
+      document.removeEventListener('contextmenu', noMenu)
+    }
   }, [])
 
   const bgStyle = {
@@ -140,9 +203,6 @@ export default function App() {
   return (
     <>
       <div className="bg">
-        <span className="blob b1"></span>
-        <span className="blob b2"></span>
-        <span className="blob b3"></span>
         <div id="bgImg" style={bgStyle}></div>
       </div>
 
@@ -176,20 +236,16 @@ export default function App() {
           </form>
         </div>
 
-        <nav id="grid" className="grid" ref={gridRef}>
-          {state.links.map((link) => (
-            <SiteTile key={state.iconmode + '|' + link.url} link={link} mode={state.iconmode} />
-          ))}
-          <button type="button" className="tile glass" onClick={openAdd}>
-            <span className="mark bare">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-            </span>
-            <span className="label">添加</span>
-          </button>
-        </nav>
+        <div id="sections" className="sections">
+          <IconBoard
+            categories={state.categories}
+            mode={state.iconmode}
+            onChange={updateCategories}
+            onAdd={openAdd}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+          />
+        </div>
       </main>
 
       {/* 设置弹窗（所有改动即时生效，右上角关闭） */}
@@ -258,12 +314,37 @@ export default function App() {
           </div>
 
           <div className="field">
-            <div className="field-label">背景图（填图片 URL 或 file:// 路径，留空恢复默认）</div>
+            <div className="field-label">图标布局（列数，主区域宽度随之调整）</div>
+            <div className="seg" id="colsSeg">
+              {colOptions.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={state.cols === n ? 'active' : ''}
+                  onClick={() => patch({ cols: n })}
+                >{n} 列</button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <div className="field-label">背景图（选本地图片或填 URL，留空恢复默认）</div>
+            <div className="btn-row">
+              <button type="button" className="btn" onClick={() => bgFileRef.current?.click()}>选择本地图片</button>
+              <button type="button" className="btn" onClick={clearBg}>清除</button>
+            </div>
+            <input
+              ref={bgFileRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={onBgFile}
+            />
             <input
               type="text"
               className="text-input"
-              placeholder="https://... 或 file:///storage/emulated/0/..."
-              value={bgDraft}
+              placeholder="或填图片 URL / file:// 路径"
+              value={bgDraft.startsWith('data:') ? '' : bgDraft}
               onChange={onBgInput}
             />
           </div>
@@ -324,6 +405,33 @@ export default function App() {
               className="text-input"
               placeholder="例如 示例网站"
             />
+          </div>
+          <div className="field">
+            <div className="field-label">分类</div>
+            <div className="cat-picker">
+              {state.categories.map((c) => (
+                <button
+                  key={c.name}
+                  type="button"
+                  className={'cat-chip' + (addCatName === c.name ? ' active' : '')}
+                  onClick={() => setAddCatName(c.name)}
+                >{c.name}</button>
+              ))}
+              <button
+                type="button"
+                className={'cat-chip' + (addCatName === '__new__' ? ' active' : '')}
+                onClick={() => setAddCatName('__new__')}
+              >＋ 新建</button>
+            </div>
+            {addCatName === '__new__' && (
+              <input
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                type="text"
+                className="text-input"
+                placeholder="输入新分类名称"
+              />
+            )}
           </div>
           <div className="btn-row">
             <button type="button" className="btn" onClick={() => setAddOpen(false)}>取消</button>

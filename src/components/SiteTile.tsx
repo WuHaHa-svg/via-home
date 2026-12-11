@@ -1,13 +1,17 @@
-import { useState } from 'react'
+import { forwardRef, useState } from 'react'
+import type { AnchorHTMLAttributes } from 'react'
 import { ICON_APIS } from '../config'
 import type { Link } from '../config'
 
-interface Props {
+interface Props extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> {
   link: Link
   mode: string
 }
 
-export default function SiteTile({ link, mode }: Props) {
+const SiteTile = forwardRef<HTMLAnchorElement, Props>(function SiteTile(
+  { link, mode, className = '', onContextMenu, ...rest },
+  ref
+) {
   /* 0/1 = 依次尝试 favicon 源，>= ICON_APIS.length = 回退到名字首字 */
   const [stage, setStage] = useState(0)
 
@@ -28,11 +32,16 @@ export default function SiteTile({ link, mode }: Props) {
 
   return (
     <a
-      className="tile glass"
+      {...rest}
+      ref={ref}
+      className={'tile glass' + (className ? ' ' + className : '')}
       href={link.url}
       data-name={link.name}
       data-url={link.url}
-      onContextMenu={(e) => e.preventDefault()}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onContextMenu?.(e)
+      }}
     >
       <span className={mode === 'icon' ? 'mark bare' : 'mark'}>
         {showText ? firstChar : <img src={iconSrc} alt="" onError={onIconError} />}
@@ -40,4 +49,6 @@ export default function SiteTile({ link, mode }: Props) {
       <span className="label">{link.name}</span>
     </a>
   )
-}
+})
+
+export default SiteTile
