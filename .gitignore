@@ -1,0 +1,30 @@
+# ---------- 依赖 ----------
+node_modules/
+.pnpm-store/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ---------- 构建中间产物 ----------
+dist/
+.vite/
+*.local
+.vite-cache/
+*.tsbuildinfo
+
+# ---------- 环境变量 ----------
+.env
+.env.*
+!.env.example
+
+# ---------- 编辑器 ----------
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# ---------- 系统 ----------
+.DS_Store
+Thumbs.db
+.AppleDouble
